@@ -1,0 +1,23 @@
+{
+  "name": "w-dashboard",
+  "projectType": "application",
+  "sourceRoot": "apps/w-dashboard/src",
+  "targets": {
+    "build": {
+      "command": "npm run build --workspace=w-dashboard"
+    },
+    "lint": {
+      "command": "npm run lint --workspace=w-dashboard"
+    },
+    "typecheck": {
+      "command": "npx tsc --project apps/w-dashboard/tsconfig.json --noEmit"
+    },
+    "test": {
+      "command": "npm run test --workspace=w-dashboard"
+    },
+    "test:integration": {
+      "command": "npm run test:integration --workspace=w-dashboard",
+      "cache": false
+    }
+  }
+}
