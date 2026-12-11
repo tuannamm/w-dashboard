@@ -180,6 +180,35 @@ export class DashboardQueries {
           this.config.warnRatio,
         );
       };
+      // Counter rows joined with the type catalog; unclassified (null) sorts last.
+      const byType = async (
+        scope: 'p' | 't',
+        typeKind: string,
+        values: (row: Row) => Row,
+      ) => {
+        const rows = (await read('typeCount', { scope })).filter((row) =>
+          Object.values(values(row)).some((value) => value > 0),
+        );
+        const types = await read(typeKind, {
+          rowKey: { $in: rows.flatMap((row) => row.typeId ?? []) },
+        });
+        return rows
+          .map((row) => {
+            const type = types.find((item) => item.typeId === row.typeId);
+            return {
+              typeId: row.typeId as string | null,
+              name: (type?.name ?? null) as string | null,
+              color: (type?.color ?? null) as string | null,
+              ...values(row),
+            };
+          })
+          .sort(
+            (a, b) =>
+              Number(a.typeId === null) - Number(b.typeId === null) ||
+              String(a.name).localeCompare(String(b.name)) ||
+              String(a.typeId).localeCompare(String(b.typeId)),
+          );
+      };
       let result: Row;
       if (kind === 'me') {
         const days = wants('weekDays')
@@ -421,6 +450,16 @@ export class DashboardQueries {
             ),
           };
         }
+        if (wants('projectsByType'))
+          result.projectsByType = await byType('p', 'projectType', (row) => ({
+            count: row.count ?? 0,
+          }));
+        if (wants('tasksByType'))
+          result.tasksByType = await byType('t', 'taskType', (row) =>
+            Object.fromEntries(
+              TASK_STATUSES.map((status) => [status, row[status] ?? 0]),
+            ),
+          );
         if (wants('budgetAlerts')) {
           const alerts = await reader.find(
             'project',

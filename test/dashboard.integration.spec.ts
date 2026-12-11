@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:net';
-import type { INestApplication } from '@nestjs/common';
+import { Logger, type INestApplication } from '@nestjs/common';
 import {
   ClientProxyFactory,
   Transport,
@@ -35,6 +35,7 @@ import {
   type Actor,
   type SnapshotRpc,
 } from '../src/application/ports/dashboard.port';
+import { DashboardReconciler } from '../src/infrastructure/reconciliation/dashboard-reconciler';
 import { MongoDashboardStore } from '../src/infrastructure/persistence/dashboard.store';
 import {
   addDays,
@@ -1397,5 +1398,307 @@ describe('w-dashboard integration (shared Mongo replica set and RabbitMQ)', () =
     expect(company.topProjects.map((row: Row) => row.minutes)).toEqual([
       200, 100,
     ]);
+  });
+
+  const type = (typeId: string, version = 1, name = typeId): Row => ({
+    typeId,
+    code: typeId.toUpperCase(),
+    name,
+    color: 'brand',
+    icon: 'folder',
+    active: true,
+    entityVersion: version,
+  });
+  const byType = async () => {
+    const { projectsByType, tasksByType } = await query(
+      'company',
+      actor('sm', ['approvals:decide']),
+      { widgets: 'projectsByType,tasksByType' },
+    );
+    return { projectsByType, tasksByType };
+  };
+  const projects = (typeId: string | null, name: string | null, count = 1) => ({
+    typeId,
+    name,
+    color: name && 'brand',
+    count,
+  });
+  const tasks = (typeId: string | null, name: string | null, counts: Row) => ({
+    typeId,
+    name,
+    color: name && 'brand',
+    todo: 0,
+    in_progress: 0,
+    in_review: 0,
+    done: 0,
+    ...counts,
+  });
+
+  it('counts projects and tasks by type through retypes, renames, deactivation and archival', async () => {
+    // A budget fact before the project exists must not disturb the counters.
+    await consume('project', 'budget_changed', {
+      projectId: 'p1',
+      budgetSeq: 1,
+      budgetMinutes: null,
+      consumedMinutes: 0,
+      reservedMinutes: 0,
+    });
+    await consume('project', 'created', project());
+    await consume('task', 'created', task());
+    expect(await byType()).toEqual({
+      projectsByType: [projects(null, null)],
+      tasksByType: [tasks(null, null, { todo: 1 })],
+    });
+    await consume('project_type', 'created', type('pt', 1, 'Internal'));
+    await consume('task_type', 'created', type('tt', 1, 'Bug'));
+    await consume('project', 'updated', { ...project('p1', 2), typeId: 'pt' });
+    await publish(
+      event('task', 'type_changed', {
+        ...task('t1', 2, 'done'),
+        typeId: 'tt',
+        previousTypeId: null,
+      }),
+    );
+    await until(async () => (await byType()).tasksByType[0]?.typeId === 'tt');
+    await consume('project_type', 'updated', type('pt', 3, 'Client'));
+    await consume('project_type', 'updated', type('pt', 2, 'Stale'));
+    await consume('task_type', 'deactivated', {
+      ...type('tt', 2, 'Defect'),
+      active: false,
+    });
+    const typed = {
+      projectsByType: [projects('pt', 'Client')],
+      tasksByType: [tasks('tt', 'Defect', { done: 1 })],
+    };
+    expect(await byType()).toEqual(typed);
+    await consume('project', 'archived', {
+      ...project('p1', 3),
+      status: 'archived',
+    });
+    expect(await byType()).toEqual({ projectsByType: [], tasksByType: [] });
+    await consume('project', 'restored', project('p1', 4));
+    expect(await byType()).toEqual(typed);
+    await consume('project', 'deleted', project('p1', 5));
+    expect(await byType()).toEqual({ projectsByType: [], tasksByType: [] });
+    for (const filter of [
+      { kind: 'typeCount', scope: 'p' },
+      { kind: 'taskType', rowKey: { $in: ['tt'] } },
+    ]) {
+      const explain = await store.rows
+        .find({ generation: 'initial', ...filter })
+        .explain('queryPlanner');
+      expect(JSON.stringify(explain.queryPlanner.winningPlan)).not.toContain(
+        'COLLSCAN',
+      );
+    }
+  });
+
+  it('rebuilds types and per-type counters from reconciliation and keeps applying deltas', async () => {
+    const catalog = (id: string, name: string) => {
+      const { typeId, entityVersion, ...rest } = type(id, 2, name);
+      return { id: typeId, version: entityVersion, ...rest };
+    };
+    await store.reconcile({
+      send: async (_service, pattern, payload) => {
+        if (pattern === 'resource.projectTypes.list')
+          return { items: [catalog('pt', 'Client')] };
+        if (pattern === 'resource.taskTypes.list')
+          return { items: [catalog('tt', 'Bug')] };
+        const items =
+          payload.kind === 'projects'
+            ? [
+                { ...project('p1'), typeId: 'pt' },
+                project('p2'),
+                { ...project('p3'), typeId: 'pt', status: 'archived' },
+              ]
+            : payload.kind === 'tasks'
+              ? [
+                  { ...task('t1'), typeId: 'tt' },
+                  task('t2', 1, 'done'),
+                  { ...task('t3'), projectId: 'p3', typeId: 'tt' },
+                ]
+              : [];
+        return { items, pageInfo: { nextCursor: null } };
+      },
+    });
+    await consume('project_type', 'updated', type('pt', 1, 'Stale'));
+    expect(await byType()).toEqual({
+      projectsByType: [projects('pt', 'Client'), projects(null, null)],
+      tasksByType: [
+        tasks('tt', 'Bug', { todo: 1 }),
+        tasks(null, null, { done: 1 }),
+      ],
+    });
+    await consume('project', 'updated', { ...project('p2', 2), typeId: 'pt' });
+    await consume('task', 'status_changed', {
+      ...task('t2', 2, 'done'),
+      typeId: 'tt',
+    });
+    expect(await byType()).toEqual({
+      projectsByType: [projects('pt', 'Client', 2)],
+      tasksByType: [tasks('tt', 'Bug', { todo: 1, done: 1 })],
+    });
+  });
+
+  it.each([undefined, 1])(
+    'rebuilds an initialised model at startup once with stored version %s',
+    async (readModelVersion) => {
+      let release!: () => void;
+      const paused = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let entered!: () => void;
+      const started = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      const snapshots = {
+        send: jest.fn(
+          async (_service: string, pattern: string, payload: Row) => {
+            if (payload.kind === 'projects') {
+              entered();
+              await paused;
+            }
+            return {
+              items:
+                pattern === 'resource.projectTypes.list'
+                  ? [{ id: 'pt', version: 1, name: 'Client', color: 'brand' }]
+                  : pattern === 'resource.taskTypes.list'
+                    ? [{ id: 'tt', version: 1, name: 'Bug', color: 'brand' }]
+                    : payload.kind === 'projects'
+                      ? [{ ...project('p1'), typeId: 'pt' }, project('p2')]
+                      : payload.kind === 'tasks'
+                        ? [{ ...task(), typeId: 'tt' }, task('t2', 1, 'done')]
+                        : [],
+              pageInfo: { nextCursor: null },
+            };
+          },
+        ),
+      };
+      // The state an upgrade finds: reconciled entities, but no type counters.
+      await consume('project', 'created', { ...project(), typeId: 'pt' });
+      await consume('project', 'created', project('p2'));
+      await consume('task', 'created', { ...task(), typeId: 'tt' });
+      await consume('task', 'created', task('t2', 1, 'done'));
+      await store.rows.deleteMany({ kind: 'typeCount' });
+      await store.control.updateOne(
+        { _id: 'active' },
+        {
+          $set: {
+            lastReconciledAt: new Date(),
+            ...(readModelVersion === undefined ? {} : { readModelVersion }),
+          },
+        },
+      );
+      expect(await byType()).toEqual({ projectsByType: [], tasksByType: [] });
+      second = await createApp();
+      const otherStore = second.get<MongoDashboardStore>(DASHBOARD_STORE);
+      const otherReconcile = jest.spyOn(otherStore, 'reconcile');
+      const start = (target = store) => {
+        const reconciler = new DashboardReconciler(target, snapshots, {
+          ...resolveDashboardConfig(),
+          reconcileEnabled: true,
+        });
+        reconciler.onApplicationBootstrap();
+        return reconciler;
+      };
+      const first = start();
+      let competing: DashboardReconciler | undefined;
+      try {
+        await started;
+        competing = start(otherStore);
+        await until(async () => otherReconcile.mock.calls.length > 0);
+        // Readers retain the old generation while both consumers continue working.
+        expect((await query('me', actor('u1'))).tasksByStatus).toEqual({
+          todo: 1,
+          in_progress: 0,
+          in_review: 0,
+          done: 1,
+        });
+        await otherStore.consume(
+          event('task', 'status_changed', {
+            ...task('t1', 2, 'done'),
+            typeId: 'tt',
+          }) as DashboardEvent,
+        );
+        expect(
+          (await store.control.findOne({ _id: 'active' }))!.generation,
+        ).toBe('initial');
+        release();
+        await until(async () => !(await store.needsReconciliation()));
+        await until(async () => {
+          const lease = await store.control.findOne({ _id: 'lease' });
+          return lease!.until.getTime() <= Date.now();
+        });
+        expect(await byType()).toEqual({
+          projectsByType: [projects('pt', 'Client'), projects(null, null)],
+          tasksByType: [
+            tasks('tt', 'Bug', { done: 1 }),
+            tasks(null, null, { done: 1 }),
+          ],
+        });
+        expect(
+          snapshots.send.mock.calls.filter(
+            ([, , payload]) => payload.kind === 'projects',
+          ),
+        ).toHaveLength(1);
+        const active = await store.control.findOne({ _id: 'active' });
+        expect(active!.readModelVersion).toBe(2);
+        snapshots.send.mockClear();
+        // Cover the post-lease guard as well as the reconciler's preflight check.
+        await otherStore.reconcile(snapshots, { onlyUninitialized: true });
+        const needs = jest.spyOn(store, 'needsReconciliation');
+        const again = start();
+        try {
+          await until(async () => needs.mock.calls.length >= 2);
+          expect(snapshots.send).not.toHaveBeenCalled();
+          expect(
+            (await store.control.findOne({ _id: 'active' }))!.generation,
+          ).toBe(active!.generation);
+        } finally {
+          again.onModuleDestroy();
+          needs.mockRestore();
+        }
+      } finally {
+        release();
+        first.onModuleDestroy();
+        competing?.onModuleDestroy();
+        otherReconcile.mockRestore();
+      }
+    },
+  );
+
+  it('never drives a type counter below zero on stale, duplicate or uncounted removals', async () => {
+    const counters = async () =>
+      (await store.rows.find({ kind: 'typeCount' }).toArray()).flatMap((row) =>
+        ['count', 'todo'].flatMap((field) => row[field] ?? []),
+      );
+    await consume('project', 'created', project());
+    await consume('task', 'created', task());
+    const removeTask = event(
+      'task',
+      'deleted',
+      task('t1', 3),
+    ) as DashboardEvent;
+    await store.consume(removeTask);
+    await store.consume(removeTask);
+    await consume('task', 'deleted', task('t1', 2));
+    await consume('project', 'deleted', project('p1', 3));
+    await consume('project', 'deleted', project('p1', 3));
+    await consume('project', 'deleted', project('p1', 2));
+    expect(await counters()).toEqual([0, 0]);
+
+    // Entities counted before the counters existed, then removed.
+    await consume('project', 'created', project('p2'));
+    await consume('task', 'created', { ...task('t2'), projectId: 'p2' });
+    await store.rows.deleteMany({ kind: 'typeCount' });
+    const warn = jest.spyOn(Logger.prototype, 'warn');
+    await consume('task', 'deleted', { ...task('t2', 2), projectId: 'p2' });
+    await consume('project', 'deleted', project('p2', 2));
+    expect(await counters()).toEqual([0, 0]);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('clamped at zero'),
+    );
+    warn.mockRestore();
+    expect(await byType()).toEqual({ projectsByType: [], tasksByType: [] });
   });
 });

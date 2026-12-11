@@ -1,4 +1,5 @@
 import {
+  validDashboardEvent,
   addDays,
   localDate,
   localMidnight,
@@ -91,4 +92,22 @@ describe('dashboard policies', () => {
       approvedMinutes: 30,
     });
   });
+});
+
+it('validates type facts and rejects a non-string typeId', () => {
+  const event = (type: string, data: Record<string, unknown>) => ({
+    id: 'e',
+    type,
+    action: 'updated',
+    occurredAt: '2026-01-01T00:00:00Z',
+    data: { entityVersion: 1, ...data },
+  });
+  const catalog = { typeId: 'x', name: 'Bug', color: 'ok' };
+  expect(validDashboardEvent(event('task_type', catalog))).toBe(true);
+  expect(
+    validDashboardEvent(event('project_type', { ...catalog, name: 1 })),
+  ).toBe(false);
+  expect(
+    validDashboardEvent(event('project', { projectId: 'p', typeId: {} })),
+  ).toBe(false);
 });

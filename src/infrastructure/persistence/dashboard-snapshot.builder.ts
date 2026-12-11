@@ -103,6 +103,8 @@ export class DashboardSnapshotBuilder {
                 task: 'taskId',
                 entry: 'entryId',
                 approval: 'id',
+                projectType: 'typeId',
+                taskType: 'typeId',
               }[kind]!
             ];
       const state = { ...item };
@@ -221,6 +223,10 @@ export class DashboardSnapshotBuilder {
               $concatArrays: [
                 [
                   {
+                    scope: { $concat: ['t:', { $ifNull: ['$typeId', ''] }] },
+                    typeId: { $ifNull: ['$typeId', null] },
+                  },
+                  {
                     scope: { $concat: ['p:', '$projectId'] },
                     projectId: '$projectId',
                   },
@@ -248,6 +254,7 @@ export class DashboardSnapshotBuilder {
             count: { $sum: 1 },
             projectId: { $first: '$scopes.projectId' },
             userId: { $first: '$scopes.userId' },
+            typeId: { $first: '$scopes.typeId' },
           },
         },
         {
@@ -256,18 +263,50 @@ export class DashboardSnapshotBuilder {
             counts: { $push: { status: '$_id.status', count: '$count' } },
             projectId: { $first: '$projectId' },
             userId: { $first: '$userId' },
+            typeId: { $first: '$typeId' },
           },
         },
       ]) as any,
       (row) => {
         const counters: Row = emptyTasks();
         for (const item of row.counts) counters[item.status] = item.count;
+        if (row._id.startsWith('t:'))
+          return this.replace('typeCount', row._id, {
+            ...counters,
+            scope: 't',
+            typeId: row.typeId,
+          });
         return this.replace('taskCounts', row._id, {
           ...counters,
           ...(row.projectId ? { projectId: row.projectId } : {}),
           ...(row.userId ? { userId: row.userId } : {}),
         });
       },
+    );
+    await this.write(
+      this.rows.aggregate([
+        {
+          $match: {
+            generation,
+            kind: 'project',
+            deleted: { $ne: true },
+            status: { $ne: 'archived' },
+            entityVersion: { $exists: true },
+          },
+        },
+        {
+          $group: {
+            _id: { $ifNull: ['$typeId', null] },
+            count: { $sum: 1 },
+          },
+        },
+      ]) as any,
+      (row) =>
+        this.replace('typeCount', `p:${row._id ?? ''}`, {
+          scope: 'p',
+          typeId: row._id,
+          count: row.count,
+        }),
     );
     await this.write(
       this.rows.aggregate([

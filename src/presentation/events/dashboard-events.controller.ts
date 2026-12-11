@@ -192,6 +192,15 @@ export class DashboardEventsController {
   }
   @ConsumedEvent({
     type: 'task',
+    action: 'type_changed',
+    version: 1,
+    data: DashboardEventData,
+  })
+  task_type_changed(@Payload() event: ConsumedEnvelope<Row>): Promise<void> {
+    return this.dashboard.consume(event);
+  }
+  @ConsumedEvent({
+    type: 'task',
     action: 'deleted',
     version: 1,
     data: DashboardEventData,
@@ -311,6 +320,84 @@ export class DashboardEventsController {
     data: DashboardEventData,
   })
   user_profile_updated(@Payload() event: ConsumedEnvelope<Row>): Promise<void> {
+    return this.dashboard.consume(event);
+  }
+  @ConsumedEvent({
+    type: 'project_type',
+    action: 'created',
+    version: 1,
+    data: DashboardEventData,
+  })
+  project_type_created(@Payload() event: ConsumedEnvelope<Row>): Promise<void> {
+    return this.dashboard.consume(event);
+  }
+  @ConsumedEvent({
+    type: 'project_type',
+    action: 'updated',
+    version: 1,
+    data: DashboardEventData,
+  })
+  project_type_updated(@Payload() event: ConsumedEnvelope<Row>): Promise<void> {
+    return this.dashboard.consume(event);
+  }
+  @ConsumedEvent({
+    type: 'project_type',
+    action: 'activated',
+    version: 1,
+    data: DashboardEventData,
+  })
+  project_type_activated(
+    @Payload() event: ConsumedEnvelope<Row>,
+  ): Promise<void> {
+    return this.dashboard.consume(event);
+  }
+  @ConsumedEvent({
+    type: 'project_type',
+    action: 'deactivated',
+    version: 1,
+    data: DashboardEventData,
+  })
+  project_type_deactivated(
+    @Payload() event: ConsumedEnvelope<Row>,
+  ): Promise<void> {
+    return this.dashboard.consume(event);
+  }
+  @ConsumedEvent({
+    type: 'task_type',
+    action: 'created',
+    version: 1,
+    data: DashboardEventData,
+  })
+  task_type_created(@Payload() event: ConsumedEnvelope<Row>): Promise<void> {
+    return this.dashboard.consume(event);
+  }
+  @ConsumedEvent({
+    type: 'task_type',
+    action: 'updated',
+    version: 1,
+    data: DashboardEventData,
+  })
+  task_type_updated(@Payload() event: ConsumedEnvelope<Row>): Promise<void> {
+    return this.dashboard.consume(event);
+  }
+  @ConsumedEvent({
+    type: 'task_type',
+    action: 'activated',
+    version: 1,
+    data: DashboardEventData,
+  })
+  task_type_activated(@Payload() event: ConsumedEnvelope<Row>): Promise<void> {
+    return this.dashboard.consume(event);
+  }
+  @ConsumedEvent({
+    type: 'task_type',
+    action: 'deactivated',
+    version: 1,
+    data: DashboardEventData,
+  })
+  task_type_deactivated(
+    @Payload() event: ConsumedEnvelope<Row>,
+  ): Promise<void> {
     return this.dashboard.consume(event);
   }
 }

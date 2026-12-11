@@ -29,6 +29,11 @@ import {
 } from '../../domain/dashboard';
 import { DashboardMapper, ROW_INDEXES } from './dashboard-persistence.entity';
 
+// Bump when the read model gains rows that existing data must be rebuilt into.
+const READ_MODEL_VERSION = 2;
+const outdated = (active: Row | null) =>
+  !active?.lastReconciledAt ||
+  (active.readModelVersion ?? 1) < READ_MODEL_VERSION;
 const identity = (generation: string, kind: string, key: string) =>
   JSON.stringify([generation, kind, key]);
 const transient = (): never => {
@@ -138,6 +143,36 @@ export class MongoDashboardStore implements DashboardStore {
     );
   }
 
+  private async typeCount(
+    collection: Collection<any>,
+    generation: string,
+    scope: 'p' | 't',
+    typeId: string | null,
+    field: string,
+    sign: number,
+  ): Promise<void> {
+    const key = `${scope}:${typeId ?? ''}`;
+    await this.inc(
+      collection,
+      generation,
+      'typeCount',
+      key,
+      { scope, typeId },
+      { [field]: sign },
+    );
+    if (sign > 0) return;
+    // A removal of something never counted means the model is behind its source.
+    const clamped = await collection.updateOne(
+      { _id: identity(generation, 'typeCount', key), [field]: { $lt: 0 } },
+      { $set: { [field]: 0 } },
+      this.options(),
+    );
+    if (clamped.modifiedCount)
+      this.logger.warn(
+        `Dashboard type counter ${key}.${field} clamped at zero; reconciliation will correct it`,
+      );
+  }
+
   async isEmpty(): Promise<boolean> {
     const active = await this.control.findOne({ _id: 'active' });
     const rows = active!.collection === 'staging' ? this.staging : this.rows;
@@ -148,7 +183,7 @@ export class MongoDashboardStore implements DashboardStore {
     }));
   }
   async needsReconciliation(): Promise<boolean> {
-    return !(await this.control.findOne({ _id: 'active' }))?.lastReconciledAt;
+    return outdated(await this.control.findOne({ _id: 'active' }));
   }
 
   async consume(event: DashboardEvent): Promise<void> {
@@ -224,6 +259,14 @@ export class MongoDashboardStore implements DashboardStore {
       `p:${row.projectId}`,
       { projectId: row.projectId },
       { [row.status]: sign },
+    );
+    await this.typeCount(
+      collection,
+      generation,
+      't',
+      row.typeId ?? null,
+      row.status,
+      sign,
     );
     if (row.assigneeId)
       await this.inc(
@@ -400,6 +443,20 @@ export class MongoDashboardStore implements DashboardStore {
       );
       const visible = (project: Row | null) =>
         !project?.deleted && project?.status !== 'archived';
+      // A row created by budget_changed alone has no version and was never counted.
+      for (const [state, sign] of [
+        [previous, -1],
+        [next, 1],
+      ] as Array<[Row | null, number]>)
+        if (state?.entityVersion !== undefined && visible(state))
+          await this.typeCount(
+            collection,
+            generation,
+            'p',
+            state.typeId ?? null,
+            'count',
+            sign,
+          );
       if (visible(previous) !== visible(next)) {
         const tasks = collection.find(
           {
@@ -572,6 +629,14 @@ export class MongoDashboardStore implements DashboardStore {
           createdAt: data.createdAt ?? event.occurredAt,
         },
       );
+    } else if (event.type === 'project_type' || event.type === 'task_type') {
+      changed = await this.versioned(
+        collection,
+        generation,
+        event.type === 'project_type' ? 'projectType' : 'taskType',
+        data.typeId,
+        { ...data, entityVersion: version },
+      );
     } else if (event.type === 'user') changed = true;
     return changed;
   }
@@ -703,7 +768,7 @@ export class MongoDashboardStore implements DashboardStore {
     }
     const before = await this.control.findOne({ _id: 'active' });
     if (
-      (options.onlyUninitialized && before?.lastReconciledAt) ||
+      (options.onlyUninitialized && !outdated(before)) ||
       (options.scheduleKey && before?.lastScheduleKey === options.scheduleKey)
     ) {
       await this.control.updateOne(
@@ -851,6 +916,25 @@ export class MongoDashboardStore implements DashboardStore {
           if (cursor) seen.add(cursor);
         } while (cursor);
       };
+      // The type catalogs are small and returned whole, without paging.
+      for (const [pattern, kind] of [
+        ['resource.projectTypes.list', 'projectType'],
+        ['resource.taskTypes.list', 'taskType'],
+      ]) {
+        const result = await pull.send(this.config.resourceService, pattern, {
+          user,
+        });
+        if (!Array.isArray(result.items))
+          throw new Error('Invalid dashboard type list');
+        await builder.load(
+          kind,
+          result.items.map(({ id, version, ...type }: Row) => ({
+            ...type,
+            typeId: id,
+            entityVersion: version,
+          })),
+        );
+      }
       for (const [snapshot, kind] of [
         ['projects', 'project', 'projectId'],
         ['tasks', 'task', 'taskId'],
@@ -946,6 +1030,7 @@ export class MongoDashboardStore implements DashboardStore {
                   generation: runId,
                   collection: stageName,
                   lastReconciledAt: new Date(),
+                  readModelVersion: READ_MODEL_VERSION,
                   ...(options.scheduleKey
                     ? { lastScheduleKey: options.scheduleKey }
                     : {}),

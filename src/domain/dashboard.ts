@@ -33,7 +33,15 @@ export function validDashboardEvent(event: DashboardEvent): boolean {
       text(row.subject?.type) &&
       text(row.subject?.id)
     );
+  if (event.type === 'project_type' || event.type === 'task_type')
+    return (
+      text(row.typeId) &&
+      text(row.name) &&
+      text(row.color) &&
+      integer(row.entityVersion)
+    );
   if (!text(row.projectId)) return false;
+  if (row.typeId != null && !text(row.typeId)) return false;
   if (event.type === 'project' && event.action === 'budget_changed')
     return (
       integer(row.budgetSeq) &&

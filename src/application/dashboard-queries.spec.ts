@@ -35,6 +35,8 @@ describe('dashboard query composition', () => {
     'awaitingReview',
     'trend',
     'topProjects',
+    'projectsByType',
+    'tasksByType',
   ])('only reads the requested company widget %s', async (widget) => {
     const { queries, reader } = setup();
     const result = await queries.query('company', actor, { widgets: widget });
@@ -45,7 +47,11 @@ describe('dashboard query composition', () => {
       widget === 'pendingApprovals' ? 1 : 0,
     );
     expect(reader.find).toHaveBeenCalledTimes(
-      widget === 'pendingApprovals' ? 0 : widget === 'topProjects' ? 2 : 1,
+      widget === 'pendingApprovals'
+        ? 0
+        : widget === 'topProjects' || widget.endsWith('ByType')
+          ? 2
+          : 1,
     );
     if (widget === 'awaitingReview')
       expect(reader.find).toHaveBeenCalledWith('project', expect.anything(), {
