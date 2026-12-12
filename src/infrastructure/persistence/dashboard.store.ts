@@ -27,7 +27,7 @@ import {
   type DashboardEvent,
   type Row,
 } from '../../domain/dashboard';
-import { DashboardMapper, ROW_INDEXES } from './dashboard-persistence.entity';
+import { DashboardMapper } from './dashboard-persistence.entity';
 
 // Bump when the read model gains rows that existing data must be rebuilt into.
 const READ_MODEL_VERSION = 2;
@@ -67,18 +67,6 @@ export class MongoDashboardStore implements DashboardStore {
   }
 
   async initialize(): Promise<void> {
-    for (const collection of [this.rows, this.staging]) {
-      for (const index of ROW_INDEXES)
-        await collection.createIndex(index.fields as any, index.options);
-    }
-    await this.journal.createIndex(
-      { runId: 1, applied: 1, _id: 1 },
-      { name: 'dashboard_journal_pending' },
-    );
-    await this.journal.createIndex(
-      { expiresAt: 1 },
-      { expireAfterSeconds: 0, name: 'dashboard_journal_ttl' },
-    );
     await this.control.updateOne(
       { _id: 'active' },
       { $setOnInsert: { generation: 'initial', revision: 0 } },

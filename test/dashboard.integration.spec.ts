@@ -16,8 +16,10 @@ import {
 } from '@lib-infrastructure/database';
 import {
   acquireTestInfra,
+  createTestIndexes,
   type TestInfraScope,
 } from '@lib-infrastructure/jest-preset/test-infra';
+import { dashboardTestIndexes } from './index-specs';
 import {
   RabbitMQService,
   startRabbitMQ,
@@ -206,6 +208,14 @@ describe('w-dashboard integration (shared Mongo replica set and RabbitMQ)', () =
     app = await createApp();
     store = app.get(DASHBOARD_STORE);
     connection = app.get(getDatabaseConnectionToken());
+    await createTestIndexes(
+      connection,
+      dashboardTestIndexes({
+        rows: `dashboard_rows_${tag}`,
+        staging: `dashboard_staging_${tag}`,
+        journal: `dashboard_journal_${tag}`,
+      }),
+    );
     rabbit = app.get(RabbitMQService);
     amqpConnection = await amqp.connect(infra.rabbitmq!.uri);
     channel = await amqpConnection.createChannel();
