@@ -37,7 +37,8 @@
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
     "@lib-infrastructure/events": "^0.0.1",
-    "@org/service-discovery-client": "^0.0.1"
+    "@org/service-discovery-client": "^0.0.1",
+    "@lib-infrastructure/observability": "^0.0.1"
   },
   "devDependencies": {
     "@lib-infrastructure/jest-preset": "^0.0.1",
