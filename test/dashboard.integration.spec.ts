@@ -633,6 +633,14 @@ describe('w-dashboard integration (shared Mongo replica set and RabbitMQ)', () =
     ).toBeUndefined();
   });
 
+  it.each(['changes_requested', 'withdrawn'])('removes %s approvals from pending counts', async (action) => {
+    const data = { requestId: `v2-${action}`, subject: { type: 'task', id: 'task-1' }, scope: { type: 'project', id: 'p1', label: 'Project' } };
+    await store.consume({ ...event('approval_request', 'created', { ...data, status: 'pending' }), occurredAt: '2026-12-10T01:00:00Z' } as DashboardEvent);
+    expect((await query('company', actor('sm', ['approvals:decide']))).pendingApprovals.total).toBe(1);
+    await store.consume({ ...event('approval_request', action, data), occurredAt: '2026-12-10T01:01:00Z' } as DashboardEvent);
+    expect((await query('company', actor('sm', ['approvals:decide']))).pendingApprovals.total).toBe(0);
+  });
+
   it('preserves approval decision tombstones across reconciliation and an equal-time created delivery', async () => {
     const data = {
       requestId: 'a1',

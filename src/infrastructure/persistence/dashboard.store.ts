@@ -209,7 +209,7 @@ export class MongoDashboardStore implements DashboardStore {
         );
       const changed = await this.apply(rows, active!.generation, event);
       if (changed) {
-        const projectId = event.data.projectId ?? event.data.scope?.projectId;
+        const projectId = event.data.projectId ?? (event.data.scope?.type === 'project' ? event.data.scope.id : undefined);
         const project = projectId
           ? await this.row(rows, active!.generation, 'project', projectId)
           : undefined;
@@ -610,10 +610,10 @@ export class MongoDashboardStore implements DashboardStore {
         {
           ...data,
           requestId,
-          projectId: data.scope?.projectId,
+          projectId: data.scope?.type === 'project' ? data.scope.id : undefined,
           subjectType: data.subject?.type,
           entityVersion: version * 2 + (action === 'created' ? 0 : 1),
-          status: action === 'created' ? 'pending' : action,
+          status: action === 'created' ? (data.status ?? 'pending') : action,
           createdAt: data.createdAt ?? event.occurredAt,
         },
       );

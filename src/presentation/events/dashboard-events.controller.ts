@@ -265,7 +265,7 @@ export class DashboardEventsController {
   @ConsumedEvent({
     type: 'approval_request',
     action: 'created',
-    version: 1,
+    version: 2,
     data: DashboardEventData,
   })
   approval_request_created(
@@ -276,7 +276,7 @@ export class DashboardEventsController {
   @ConsumedEvent({
     type: 'approval_request',
     action: 'approved',
-    version: 1,
+    version: 2,
     data: DashboardEventData,
   })
   approval_request_approved(
@@ -287,10 +287,32 @@ export class DashboardEventsController {
   @ConsumedEvent({
     type: 'approval_request',
     action: 'rejected',
-    version: 1,
+    version: 2,
     data: DashboardEventData,
   })
   approval_request_rejected(
+    @Payload() event: ConsumedEnvelope<Row>,
+  ): Promise<void> {
+    return this.dashboard.consume(event);
+  }
+  @ConsumedEvent({
+    type: 'approval_request',
+    action: 'changes_requested',
+    version: 1,
+    data: DashboardEventData,
+  })
+  approval_request_changes_requested(
+    @Payload() event: ConsumedEnvelope<Row>,
+  ): Promise<void> {
+    return this.dashboard.consume(event);
+  }
+  @ConsumedEvent({
+    type: 'approval_request',
+    action: 'withdrawn',
+    version: 1,
+    data: DashboardEventData,
+  })
+  approval_request_withdrawn(
     @Payload() event: ConsumedEnvelope<Row>,
   ): Promise<void> {
     return this.dashboard.consume(event);

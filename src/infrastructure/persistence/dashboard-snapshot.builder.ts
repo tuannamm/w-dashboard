@@ -123,7 +123,7 @@ export class DashboardSnapshotBuilder {
       if (kind === 'approval')
         Object.assign(state, {
           requestId: item.id,
-          projectId: item.scope?.projectId,
+          projectId: item.scope?.type === 'project' ? item.scope.id : undefined,
           subjectType: item.subject.type,
           status: 'pending',
           entityVersion: Date.parse(item.createdAt) * 2,
